@@ -1,7 +1,8 @@
 package io.quarkiverse.fluentjdbc.runtime;
 
-import io.quarkus.runtime.annotations.RegisterForReflection;
-import io.vertx.core.json.JsonObject;
+import static io.quarkiverse.fluentjdbc.runtime.QueryOperator.AND;
+import static io.quarkiverse.fluentjdbc.runtime.QueryOperator.COMMA;
+import static io.quarkiverse.fluentjdbc.runtime.QueryParamNamer.UNNUMBERED;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,9 +16,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static com.bmwgroup.fs.fleetreporting.queryservice.panache.QueryOperator.AND;
-import static com.bmwgroup.fs.fleetreporting.queryservice.panache.QueryOperator.COMMA;
-import static com.bmwgroup.fs.fleetreporting.queryservice.panache.QueryParamNamer.NUMBERED;
+import io.quarkus.runtime.annotations.RegisterForReflection;
+import io.vertx.core.json.JsonObject;
 
 /**
  * <p>
@@ -46,7 +46,7 @@ public class DynamicQuery {
 
     protected String[] clauses;
     protected QueryOperator operator = AND;
-    protected QueryParamNamer paramNamer = NUMBERED;
+    protected QueryParamNamer paramNamer = UNNUMBERED;
     protected boolean includeWhereKeyword = false;
 
     public DynamicQuery selectClauses(String... clauses) {
@@ -64,15 +64,15 @@ public class DynamicQuery {
     }
 
     public DynamicQuery paramsFromDto(Object dto, Object... otherParams) {
-        return paramsFromDto(dto, _ -> true, otherParams);
+        return paramsFromDto(dto, name -> true, otherParams);
     }
 
     /**
      * Reads the values from the given DTO.
      * Note: params() and paramsFromDto() are mutually exclusive — paramsFromDto() resets the parameter list.
      *
-     * @param dto         the DTO
-     * @param nameFilter  the parameters to be ex- or included by checking the name of a field in the DTO.
+     * @param dto the DTO
+     * @param nameFilter the parameters to be ex- or included by checking the name of a field in the DTO.
      * @param otherParams additional parameters that need to be used. These will be added after the parameters of the DTO.
      * @return a list of parameters from the DTO plus the additional parameters
      */
@@ -119,7 +119,8 @@ public class DynamicQuery {
 
     public QueryResult build() {
         var paramCounter = new Counter(1);
-        var finalQuery = processClauses(paramCounter, (exp, list) -> list.add("(%s)".formatted(renameParams(exp, paramCounter))), this.clauses);
+        var finalQuery = processClauses(paramCounter,
+                (exp, list) -> list.add("(%s)".formatted(renameParams(exp, paramCounter))), this.clauses);
 
         if (this.includeWhereKeyword && !finalQuery.isBlank()) {
             finalQuery = " where " + finalQuery;

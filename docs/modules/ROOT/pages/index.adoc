@@ -6,8 +6,8 @@ This extension integrates FluentJdbc with Quarkus by making use of Agroal as the
 
 Furthermore, it adds the following enhancements to it:
 
-- a `RecordMapper` class which can be used to map query results into Java Records,
-- a `JsonObjectMapper` which can be used to map queries into the `JsonObject` that comes with Quarkus.
+- a reflection free `ObjectMappers` (`forClass`) which maps query results into Java Records and regular classes,
+- a `JsonObjectMapper` which can be used to map queries into the `JsonObject` for retrieving unstructured data.
 - a `DynamicQuery` class for writing conditional queries.
 
 == Installation
@@ -51,12 +51,13 @@ Now you can use FluentJdbc as follows:
 
 [source,java,subs=attributes+]
 ----
-import io.quarkiverse.fluentjdbc.runtime.RecordMapper;
+import org.codejargon.fluentjdbc.api.mapper.ObjectMappers;
 
 @Path("/fruits")
 public class FruitResource {
 
-    static final RecordMapper fruitMapper = new RecordMapper(Fruit.class);
+    @Inject
+    ObjectMappers objectMappers;
 
     @Inject
     FluentJdbc jdbc;
@@ -67,16 +68,16 @@ public class FruitResource {
                 .select("select * from fruit where id > ? order by id")
                 .params(start)
                 .maxRows(size)
-                .listResult(fruitMapper);
+                .listResult(this.objectMappers.forClass(Fruit.class));
     }
 }
 ----
 
-The `RecordMapper` maps `ResultSets` into Java Records. It will also automatically map the database column names into camel case in Java.
+The extension provides the `ObjectMappers` of FluentJdbc as a CDI bean. `ObjectMappers.forClass(...)` maps `ResultSets` into Java Records
+and into regular classes (POJO's), without reflection at runtime (so it also works in native mode). Column names and field names are
+matched case insensitive, with the underscores removed: "external_id" in the database is mapped to "externalId" in Java.
 
-So if you have "external_id" in the database, this will be automatically mapped to "externalId".
-
-Define the Fruit DTO:
+Define the Fruit DTO, as a record:
 
 [source,java,subs=attributes+]
 ----
@@ -95,58 +96,43 @@ public record Fruit(
 }
 ----
 
-You can also select only the columns that are defined in the Fruit record:
+No annotation or registration is needed. At build time the extension scans the application classes for `objectMappers.forClass(Fruit.class)`,
+generates the code that creates the object and reads the columns, and replaces `ObjectMappers.forClass` so it uses that code.
+For records the canonical constructor is called; for regular classes the no-arg constructor is called and the fields (also private, final and inherited ones)
+are set directly. Columns without a matching field are ignored, fields and components without a matching column keep their default value
+(`null`, `0`, `false` or `Optional.empty()`). This has the following consequences:
+
+- The class must be passed as a class literal (`forClass(Fruit.class)`). `forClass(someClass)` with a `Class` from a variable or method fails with an error that tells you so.
+- Only the application's own classes are scanned. Call `forClass` in the application, not in a library.
+- Records must be accessible from their own package: private records, private enclosing classes and private canonical constructors fail the build.
+- Regular classes need a no-arg constructor (it may be private); abstract classes, interfaces, enums and inner (non-static) classes are not supported.
+  A superclass must be part of the application as well; a private or final member is opened for the generated mapper by a build time bytecode transformation.
+- Besides the types that FluentJdbc has an extractor for (primitives and their wrappers, `String`, `BigDecimal`, `java.util.Date`, `java.time` types,
+  `byte[]`, ...), other types (for instance `UUID`, enums, `OffsetDateTime`) are read with `ResultSet.getObject(...)` and cast to the type. If that doesn't
+  fit, register an extractor in your own `ObjectMappers` (see below).
+
+The field name converter can be configured. By default the underscores are ignored:
+
+[source,properties,subs=attributes+]
+----
+quarkus.fluentjdbc.object-mappers.ignored-characters=_
+----
+
+If you define your own `ObjectMappers` producer (`@Produces`), it takes precedence over the one of the extension, and the build time generated mappers are
+used by it as well. Note that its field name converter and extractors are then yours.
+
+Example with an extractor for UUID:
 
 [source,java,subs=attributes+]
 ----
-import io.quarkiverse.fluentjdbc.runtime.RecordMapper;
-
-@Path("/fruits")
-public class FruitResource {
-
-    static final RecordMapper fruitMapper = new RecordMapper(Fruit.class);
-
-    @Inject
-    FluentJdbc jdbc;
-
-    @GET
-    public List<Fruit> findAll(@RestQuery @DefaultValue("0") int start, @RestQuery @Min(1) @Max(200) @DefaultValue("50") int size) {
-        return this.jdbc.query()
-                .select("select %s from fruit where id > ? order by id".formatted(fruitMapper.columnNames()))
-                .params(start)
-                .maxRows(size)
-                .listResult(fruitMapper);
-    }
+@Produces
+@Singleton
+ObjectMappers objectMappers() {
+    return ObjectMappers.builder()
+            .extractors(Map.of(UUID.class, (ObjectMapperRsExtractor<UUID>) (rs, i) -> rs.getObject(i, UUID.class)))
+            .build();
 }
 ----
-
-If you don't use Java Records, but POJO's instead then you can use the `ObjectMappers` that comes with FluentJdbc:
-
-[source,java,subs=attributes+]
-----
-import org.codejargon.fluentjdbc.api.mapper.ObjectMappers;
-
-@Path("/fruits")
-public class FruitResource {
-
-    @Inject
-    ObjectMappers objectMappers;
-
-    @Inject
-    FluentJdbc jdbc;
-
-    @GET
-    public List<MyFruit> findAll(@RestQuery @DefaultValue("0") int start, @RestQuery @Min(1) @Max(200) @DefaultValue("50") int size) {
-        return this.jdbc.query()
-                .select("select * from fruit where id > ? order by id")
-                .params(start)
-                .maxRows(size)
-                .listResult(this.objectMappers.forClass(MyFruit.class));
-    }
-}
-----
-
-Note: you need to create a producer (`@Produce`) for the `ObjectMappers`.
 
 === Dynamic Queries
 
@@ -158,8 +144,8 @@ If you need to create dynamic queries where certain parameters can be empty, the
     public List<Fruit> search(@BeanParam @Valid SearchCriteria criteria) {
         var queryResult = new DynamicQuery()
                 .selectClauses(
-                        "lower(name) = lower(?)",
-                        "lower(type) = lower(?)",
+                        "lower(name) = lower(:name)",
+                        "lower(type) = lower(:type)",
                         "calories",
                         "carbohydrates"
                 )
@@ -167,7 +153,7 @@ If you need to create dynamic queries where certain parameters can be empty, the
                 .build();
 
         return this.jdbc.query()
-                .select("select * from fruit %s order by id".formatted(queryResult.query()))
+                .select("select * from fruit where %s order by id".formatted(queryResult.query()))
                 .params(queryResult.parameters())
                 .listResult(fruitMapper);
     }
@@ -208,7 +194,7 @@ For more examples, see links below.
 
 include::includes/quarkus-fluentjdbc.adoc[leveloffset=+1, opts=optional]
 
-=== Configuring SqlErrorHandler, ObjectMappers, ParamSetters & AfterQueryListener
+=== Configuring SqlErrorHandler, ParamSetters & AfterQueryListener
 
 The easiest way to configure these are by exposing them as CDI beans:
 
@@ -248,12 +234,6 @@ The easiest way to configure these are by exposing them as CDI beans:
 
     @Produces
     @Singleton
-    public ObjectMappers objectMappers() {
-        return ObjectMappers.builder().build();
-    }
-
-    @Produces
-    @Singleton
     @Unremovable
     public ParamSetter<UUID> uuidParamSetter() {
         return (uuid, prepStmt, i) -> prepStmt.setString(i, uuid.toString());
@@ -271,4 +251,3 @@ The easiest way to configure these are by exposing them as CDI beans:
 
 - [Official FluentJdbc documenation](https://zsoltherpai.github.io/fluent-jdbc)
 - [More Examples](https://github.com/Serkan80/quarkus-fluentjdbc-extension/tree/master/examples)
-

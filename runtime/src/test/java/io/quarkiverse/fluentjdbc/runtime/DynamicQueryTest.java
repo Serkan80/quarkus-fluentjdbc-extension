@@ -1,15 +1,18 @@
 package io.quarkiverse.fluentjdbc.runtime;
 
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+
 class DynamicQueryTest {
 
-    record SearchParams(String name, Integer age, String city) {}
-    record NameOnly(String name) {}
+    record SearchParams(String name, Integer age, String city) {
+    }
+
+    record NameOnly(String name) {
+    }
 
     // -------------------------------------------------------------------------
     // selectClauses + params
@@ -26,7 +29,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where name = ?1 and (age > ?2)");
+            assertThat(result.query()).isEqualTo(" where name = ? and (age > ?)");
             assertThat(result.parameters()).containsExactly("Alice", 18);
         }
 
@@ -38,7 +41,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where name = ?1 and (age between ?2 and ?3)");
+            assertThat(result.query()).isEqualTo(" where name = ? and (age between ? and ?)");
             assertThat(result.parameters()).containsExactly("john", 1, 30);
         }
 
@@ -62,7 +65,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (lower(name) = lower(?1)) and (age is not null and age > ?2)");
+            assertThat(result.query()).isEqualTo(" where (lower(name) = lower(?)) and (age is not null and age > ?)");
             assertThat(result.parameters()).containsExactly("Alice", 18);
         }
 
@@ -74,7 +77,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (name = ?1) and (age > ?2)");
+            assertThat(result.query()).isEqualTo(" where (name = ?) and (age > ?)");
             assertThat(result.parameters()).containsExactly("Alice", 18);
         }
 
@@ -86,7 +89,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (age > ?1)");
+            assertThat(result.query()).isEqualTo(" where (age > ?)");
             assertThat(result.parameters()).containsExactly(18);
         }
 
@@ -98,7 +101,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (name = ?1)");
+            assertThat(result.query()).isEqualTo(" where (name = ?)");
             assertThat(result.parameters()).containsExactly("Alice");
         }
 
@@ -110,7 +113,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (name = ?1) and (city = ?2)");
+            assertThat(result.query()).isEqualTo(" where (name = ?) and (city = ?)");
             assertThat(result.parameters()).containsExactly("Alice", "Berlin");
         }
 
@@ -143,7 +146,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (name = ?1)");
+            assertThat(result.query()).isEqualTo(" where (name = ?)");
         }
 
         @Test
@@ -165,7 +168,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (name = ?1) or (age > ?2)");
+            assertThat(result.query()).isEqualTo(" where (name = ?) or (age > ?)");
         }
 
         @Test
@@ -175,7 +178,7 @@ class DynamicQueryTest {
                     .params("Alice", 18)
                     .build();
 
-            assertThat(result.query()).isEqualTo("(name = ?1) and (age > ?2)");
+            assertThat(result.query()).isEqualTo("(name = ?) and (age > ?)");
         }
     }
 
@@ -191,6 +194,7 @@ class DynamicQueryTest {
             var result = new DynamicQuery()
                     .selectClauses("name")
                     .params("Alice")
+                    .paramNamer(QueryParamNamer.NUMBERED)
                     .withWhere()
                     .build();
 
@@ -233,14 +237,14 @@ class DynamicQueryTest {
         }
 
         @Test
-        void mixedUnnamedAndNamedClauses_numberedCorrectly() {
+        void mixedUnnamedAndNamedClauses_useJdbcPlaceholders() {
             var result = new DynamicQuery()
                     .selectClauses("name", "age > :age")
                     .params("Alice", 18)
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where name = ?1 and (age > ?2)");
+            assertThat(result.query()).isEqualTo(" where name = ? and (age > ?)");
         }
     }
 
@@ -256,6 +260,7 @@ class DynamicQueryTest {
             var result = new DynamicQuery()
                     .selectClauses("age > :age")
                     .params(18)
+                    .paramNamer(QueryParamNamer.NUMBERED)
                     .withWhere()
                     .build();
 
@@ -291,6 +296,7 @@ class DynamicQueryTest {
             var result = new DynamicQuery()
                     .selectClauses("name = :name", "age > :age", "city = :city")
                     .params("Alice", 18, "Berlin")
+                    .paramNamer(QueryParamNamer.NUMBERED)
                     .withWhere()
                     .build();
 
@@ -315,7 +321,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (name = ?1) and (age = ?2) and (city = ?3)");
+            assertThat(result.query()).isEqualTo(" where (name = ?) and (age = ?) and (city = ?)");
             assertThat(result.parameters()).containsExactly("Alice", 18, "Berlin");
         }
 
@@ -329,7 +335,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (name = ?1) and (city = ?2)");
+            assertThat(result.query()).isEqualTo(" where (name = ?) and (city = ?)");
             assertThat(result.parameters()).containsExactly("Alice", "Berlin");
         }
 
@@ -356,7 +362,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (name = ?1)");
+            assertThat(result.query()).isEqualTo(" where (name = ?)");
             assertThat(result.parameters()).containsExactly("Alice");
         }
 
@@ -370,7 +376,7 @@ class DynamicQueryTest {
                     .withWhere()
                     .build();
 
-            assertThat(result.query()).isEqualTo(" where (name = ?1) and (id = ?2)");
+            assertThat(result.query()).isEqualTo(" where (name = ?) and (id = ?)");
             assertThat(result.parameters()).containsExactly("Alice", 42L);
         }
     }
@@ -389,7 +395,7 @@ class DynamicQueryTest {
                     .params("Alice", 25)
                     .build();
 
-            assertThat(result.query()).isEqualTo("SET name = ?1, age = ?2");
+            assertThat(result.query()).isEqualTo("SET name = ?, age = ?");
             assertThat(result.parameters()).containsExactly("Alice", 25);
         }
 
@@ -400,7 +406,7 @@ class DynamicQueryTest {
                     .params("Alice", null)
                     .build();
 
-            assertThat(result.query()).isEqualTo("SET name = ?1");
+            assertThat(result.query()).isEqualTo("SET name = ?");
             assertThat(result.parameters()).containsExactly("Alice");
         }
 
@@ -412,7 +418,7 @@ class DynamicQueryTest {
                     .params("Alice", 1L)
                     .build();
 
-            assertThat(result.query()).isEqualTo("SET name = ?1 WHERE id = ?2");
+            assertThat(result.query()).isEqualTo("SET name = ? WHERE id = ?");
             assertThat(result.parameters()).containsExactly("Alice", 1L);
         }
 
@@ -444,9 +450,8 @@ class DynamicQueryTest {
                     .paramsFromDto(dto)
                     .build();
 
-            assertThat(result.query()).isEqualTo("SET name = ?1, city = ?2");
+            assertThat(result.query()).isEqualTo("SET name = ?, city = ?");
             assertThat(result.parameters()).containsExactly("Alice", "Berlin");
         }
     }
 }
-
